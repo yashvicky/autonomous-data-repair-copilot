@@ -125,8 +125,8 @@ Supabase Auth and managed PostgreSQL were selected; no resources provisioned.
 See [DR-041 design](dr-041-identity-design.md) and
 [acceptance gates](gates/DR-041.md). Organization sharing and roles are deferred.
 
-A standalone provider identity adapter is prepared with mocked tests; it is
-not connected to any route or a real Supabase project and does not provide
+A Supabase SDK identity adapter is prepared with mocked HTTP tests; it is not
+connected to any route or a real Supabase project and does not provide
 authentication or isolation to the app. Live verification remains outstanding.
 
 **DR-029 — Upload and overview screen: PARTIAL / MERGED.**
