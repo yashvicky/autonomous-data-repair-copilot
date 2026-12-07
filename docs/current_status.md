@@ -1,6 +1,6 @@
 # Current Project Status
 
-Last updated: 2026-11-11 (UTC)
+Last updated: 2026-12-07 (UTC)
 
 ## Project
 
@@ -118,6 +118,13 @@ implementing the data-repair engine.
 
 ## In Progress
 
+**DR-041 — Authentication and tenant isolation: DESIGN DECIDED / IMPLEMENTATION PENDING.**
+
+Under owner-delegated technical decision authority, individual accounts,
+Supabase Auth and managed PostgreSQL were selected; no resources provisioned.
+See [DR-041 design](dr-041-identity-design.md) and
+[acceptance gates](gates/DR-041.md). Organization sharing and roles are deferred.
+
 **DR-029 — Upload and overview screen: PARTIAL / MERGED.**
 
 The local synthetic-data screen and profile endpoint were merged in
@@ -160,8 +167,8 @@ The AI comparison remains deferred and unmeasured.
 
 ## Next Task
 
-**Security work:** review the proposed local-only access guard, then implement
-production authentication, tenant isolation, secure uploads and durable audit
+**Security work:** implement and verify the selected DR-041 identity design,
+along with secure uploads and durable audit
 before any customer use. See the [proposed security work](security-readiness.md).
 DR-028 and DR-029 remain partial.
 
@@ -197,6 +204,8 @@ authoritative; this summary does not replace them.
 
 ## Current Blockers
 
+DR-041 implementation, cross-user tests and independent security review remain pending.
+A configured test provider is needed for live integration verification.
 DR-028 lacks authenticated reviewers and durable audit.
 DR-029 needs production controls; one synthetic browser flow was verified.
 DR-027 lacks production authentication, tenant isolation and durable jobs.
