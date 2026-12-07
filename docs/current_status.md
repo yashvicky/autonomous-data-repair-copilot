@@ -134,6 +134,8 @@ An opt-in local API mode connects the Supabase verifier to in-memory route
 ownership checks; the default mode remains unauthenticated and local-only.
 Only mocked provider tests exist; the UI does not support sign-in, and neither
 mode provides durable storage or production security.
+A proposed upload-ownership Postgres migration and database test script exist;
+they have not run against Postgres and are not connected to application routes.
 
 **DR-029 — Upload and overview screen: PARTIAL / MERGED.**
 
