@@ -136,6 +136,8 @@ Only mocked provider tests exist; the UI does not support sign-in, and neither
 mode provides durable storage or production security.
 A proposed upload-ownership Postgres migration and database test script exist;
 they have not run against Postgres and are not connected to application routes.
+A disposable Postgres runner was attempted, but local socket creation was
+denied by the execution environment; database policy verification is pending.
 
 **DR-029 — Upload and overview screen: PARTIAL / MERGED.**
 
