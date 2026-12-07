@@ -128,6 +128,8 @@ See [DR-041 design](dr-041-identity-design.md) and
 A Supabase SDK identity adapter is prepared with mocked HTTP tests; it is not
 connected to any route or a real Supabase project and does not provide
 authentication or isolation to the app. Live verification remains outstanding.
+An isolated in-memory ownership primitive has cross-user tests, but is not
+wired to routes and provides no persistent or production data isolation.
 
 **DR-029 — Upload and overview screen: PARTIAL / MERGED.**
 
