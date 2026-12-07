@@ -125,6 +125,20 @@ Supabase Auth and managed PostgreSQL were selected; no resources provisioned.
 See [DR-041 design](dr-041-identity-design.md) and
 [acceptance gates](gates/DR-041.md). Organization sharing and roles are deferred.
 
+A Supabase SDK identity adapter is prepared with mocked HTTP tests; it is not
+connected to any route or a real Supabase project and does not provide
+authentication or isolation to the app. Live verification remains outstanding.
+An isolated in-memory ownership primitive has cross-user tests, but is not
+wired to routes and provides no persistent or production data isolation.
+An opt-in local API mode connects the Supabase verifier to in-memory route
+ownership checks; the default mode remains unauthenticated and local-only.
+Only mocked provider tests exist; the UI does not support sign-in, and neither
+mode provides durable storage or production security.
+A proposed upload-ownership Postgres migration and database test script exist;
+they have not run against Postgres and are not connected to application routes.
+A disposable Postgres runner was attempted, but local socket creation was
+denied by the execution environment; database policy verification is pending.
+
 **DR-029 — Upload and overview screen: PARTIAL / MERGED.**
 
 The local synthetic-data screen and profile endpoint were merged in
