@@ -130,6 +130,10 @@ connected to any route or a real Supabase project and does not provide
 authentication or isolation to the app. Live verification remains outstanding.
 An isolated in-memory ownership primitive has cross-user tests, but is not
 wired to routes and provides no persistent or production data isolation.
+An opt-in local API mode connects the Supabase verifier to in-memory route
+ownership checks; the default mode remains unauthenticated and local-only.
+Only mocked provider tests exist; the UI does not support sign-in, and neither
+mode provides durable storage or production security.
 
 **DR-029 — Upload and overview screen: PARTIAL / MERGED.**
 

@@ -4,6 +4,7 @@ import csv
 import io
 import ipaddress
 import re
+from collections.abc import Callable
 from pathlib import Path
 from threading import Lock
 from uuid import UUID, uuid4
@@ -11,7 +12,10 @@ from uuid import UUID, uuid4
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
+from starlette.concurrency import run_in_threadpool
 
+from data_repair_copilot.api.identity import Identity
+from data_repair_copilot.api.supabase_identity import verify_supabase_identity
 from data_repair_copilot.audit.report import DecisionMetadata, build_audit_report
 from data_repair_copilot.csv_loader import CsvLoadError, load_csv_bytes
 from data_repair_copilot.detectors.duplicates import detect_duplicates
@@ -26,6 +30,11 @@ _MAX_REVIEWS = 32
 _LOCAL_HOST = re.compile(r"(?:localhost|127\.0\.0\.1|\[::1\])(?::([0-9]{1,5}))?\Z")
 
 
+def create_supabase_app(project_url: str, publishable_key: str) -> FastAPI:
+    """Create the local-only, in-memory app with Supabase token verification."""
+    return create_app(lambda token: verify_supabase_identity(token, project_url, publishable_key))
+
+
 class PreviewInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     proposals: list[CellProposal] = Field(min_length=1, max_length=100)
@@ -37,12 +46,14 @@ class ReviewInput(BaseModel):
     metadata: dict[int, DecisionMetadata]
 
 
-def create_app() -> FastAPI:
+def create_app(identity_verifier: Callable[[str], Identity] | None = None) -> FastAPI:
     """Create isolated, bounded in-memory state; never expose this to customers."""
     app = FastAPI(title="Local CSV analysis prototype")
     uploads: dict[UUID, bytes] = {}
     lock = Lock()
     reviews: dict[UUID, dict] = {}
+    upload_owners: dict[UUID, UUID] = {}
+    review_owners: dict[UUID, UUID] = {}
 
     @app.middleware("http")
     async def local_only(request: Request, call_next):
@@ -70,7 +81,26 @@ def create_app() -> FastAPI:
             or (origin is not None and origin != f"{request.url.scheme}://{host}")
         ):
             return JSONResponse(status_code=403, content={"detail": "Local access only"})
+        if identity_verifier is not None and request.url.path != "/":
+            headers = request.headers.getlist("authorization")
+            if len(headers) != 1 or not headers[0].startswith("Bearer "):
+                return JSONResponse(status_code=401, content={"detail": "Authentication required"})
+            token = headers[0][7:]
+            if not token or token != token.strip() or any(char.isspace() for char in token):
+                return JSONResponse(status_code=401, content={"detail": "Authentication required"})
+            try:
+                principal = await run_in_threadpool(identity_verifier, token)
+                if not isinstance(principal, Identity) or not isinstance(principal.user_id, UUID):
+                    raise ValueError("Invalid principal")
+            except Exception:
+                return JSONResponse(status_code=401, content={"detail": "Authentication required"})
+            request.state.principal = principal
         return await call_next(request)
+
+    def can_access(request: Request, owners: dict[UUID, UUID], resource_id: UUID) -> bool:
+        return (
+            identity_verifier is None or owners.get(resource_id) == request.state.principal.user_id
+        )
 
     @app.get("/", response_class=Response)
     def overview_screen() -> Response:
@@ -78,9 +108,11 @@ def create_app() -> FastAPI:
         return Response(content=html, media_type="text/html")
 
     @app.get("/uploads/{upload_id}/profile")
-    def get_profile(upload_id: UUID) -> dict:
+    def get_profile(upload_id: UUID, request: Request) -> dict:
         with lock:
-            content = uploads.get(upload_id)
+            content = (
+                uploads.get(upload_id) if can_access(request, upload_owners, upload_id) else None
+            )
         if content is None:
             raise HTTPException(status_code=404, detail="Upload not found")
         frame = load_csv_bytes(content)
@@ -103,13 +135,19 @@ def create_app() -> FastAPI:
             if len(uploads) >= _MAX_UPLOADS:
                 raise HTTPException(status_code=503, detail="Local upload capacity reached")
             upload_id = uuid4()
+            if upload_id in uploads:
+                raise HTTPException(status_code=503, detail="Local upload unavailable")
             uploads[upload_id] = bytes(content)
+            if identity_verifier is not None:
+                upload_owners[upload_id] = request.state.principal.user_id
         return {"upload_id": str(upload_id), "row_count": frame.height, "column_count": frame.width}
 
     @app.post("/analyses/{upload_id}")
-    def analyze_csv(upload_id: UUID) -> dict:
+    def analyze_csv(upload_id: UUID, request: Request) -> dict:
         with lock:
-            content = uploads.get(upload_id)
+            content = (
+                uploads.get(upload_id) if can_access(request, upload_owners, upload_id) else None
+            )
         if content is None:
             raise HTTPException(status_code=404, detail="Upload not found")
         frame = load_csv_bytes(content)
@@ -131,19 +169,25 @@ def create_app() -> FastAPI:
         return {"upload_id": str(upload_id), "row_count": frame.height, "issues": issues}
 
     @app.post("/uploads/{upload_id}/previews", status_code=201)
-    def create_preview(upload_id: UUID, request: PreviewInput) -> dict:
+    def create_preview(upload_id: UUID, payload: PreviewInput, request: Request) -> dict:
         with lock:
-            source = uploads.get(upload_id)
+            source = (
+                uploads.get(upload_id) if can_access(request, upload_owners, upload_id) else None
+            )
             if source is None:
                 raise HTTPException(status_code=404, detail="Upload not found")
             if len(reviews) >= _MAX_REVIEWS:
                 raise HTTPException(status_code=503, detail="Local review capacity reached")
             try:
-                packet = create_review(load_csv_bytes(source), request.proposals)
+                packet = create_review(load_csv_bytes(source), payload.proposals)
             except ValueError:
                 raise HTTPException(status_code=400, detail="Invalid proposals") from None
             review_id = uuid4()
+            if review_id in reviews:
+                raise HTTPException(status_code=503, detail="Local review unavailable")
             reviews[review_id] = {"upload_id": upload_id, "packet": packet, "result": None}
+            if identity_verifier is not None:
+                review_owners[review_id] = request.state.principal.user_id
         return {
             "review_id": str(review_id),
             "upload_id": str(upload_id),
@@ -151,17 +195,27 @@ def create_app() -> FastAPI:
         }
 
     @app.post("/reviews/{review_id}/decisions")
-    def decide_review(review_id: UUID, request: ReviewInput) -> dict:
+    def decide_review(review_id: UUID, payload: ReviewInput, request: Request) -> dict:
         with lock:
-            entry = reviews.get(review_id)
+            entry = (
+                reviews.get(review_id) if can_access(request, review_owners, review_id) else None
+            )
             if entry is None:
                 raise HTTPException(status_code=404, detail="Review not found")
             if entry["result"] is not None:
                 raise HTTPException(status_code=409, detail="Review already decided")
             frame = load_csv_bytes(uploads[entry["upload_id"]])
             try:
-                outcome = apply_decisions(frame, entry["packet"], request.decisions)
-                report = build_audit_report(entry["packet"], outcome.records, request.metadata)
+                outcome = apply_decisions(frame, entry["packet"], payload.decisions)
+                metadata = payload.metadata
+                if identity_verifier is not None:
+                    metadata = {
+                        key: value.model_copy(
+                            update={"approver": str(request.state.principal.user_id)}
+                        )
+                        for key, value in metadata.items()
+                    }
+                report = build_audit_report(entry["packet"], outcome.records, metadata)
             except ValueError:
                 raise HTTPException(
                     status_code=400, detail="Invalid decisions or metadata"
@@ -170,9 +224,11 @@ def create_app() -> FastAPI:
         return {"review_id": str(review_id), "status": "decided_locally"}
 
     @app.get("/reviews/{review_id}/audit")
-    def get_audit(review_id: UUID) -> dict:
+    def get_audit(review_id: UUID, request: Request) -> dict:
         with lock:
-            entry = reviews.get(review_id)
+            entry = (
+                reviews.get(review_id) if can_access(request, review_owners, review_id) else None
+            )
             if entry is None:
                 raise HTTPException(status_code=404, detail="Review not found")
             if entry["result"] is None:
@@ -180,9 +236,11 @@ def create_app() -> FastAPI:
             return entry["result"][1].model_dump(mode="json")
 
     @app.get("/reviews/{review_id}/export")
-    def get_export(review_id: UUID) -> Response:
+    def get_export(review_id: UUID, request: Request) -> Response:
         with lock:
-            entry = reviews.get(review_id)
+            entry = (
+                reviews.get(review_id) if can_access(request, review_owners, review_id) else None
+            )
             if entry is None:
                 raise HTTPException(status_code=404, detail="Review not found")
             if entry["result"] is None:
